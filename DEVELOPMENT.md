@@ -97,6 +97,22 @@ Blocked or unavailable checks are reported as **unverified** and fail the run. Y
 
 Weekly/manual CI runs fixture and live checks with the latest Chromium snapshot and stable Firefox. Pull-request CI runs fixtures only. Review live failures and update fixtures manually when YouTube changes.
 
+The weekly/manual workflow uses a VPS HTTP proxy only for the live checks. Set these under **Settings → Secrets and variables → Actions**:
+
+| Repository setting | Value |
+| --- | --- |
+| Variable `VPS_PROXY_HOST` | The VPS's direct IP or DNS hostname on SSH port 22, not a Cloudflare-proxied web hostname. |
+| Variable `VPS_PROXY_KNOWN_HOSTS` | The trusted OpenSSH `known_hosts` line for exactly that host on port 22. Verify it out of band before saving it. |
+| Secret `VPS_PROXY_SSH_KEY` | The dedicated Ed25519 private key for `github-actions-proxy`. |
+
+The SSH account should allow only local TCP forwarding to `127.0.0.1:3128`, where Squid listens on the VPS. Each browser job opens its own loopback tunnel and probes `https://www.youtube.com/robots.txt` over CONNECT before running tests. The browsers and extension requests use the proxy without TLS interception; certificate verification stays enabled. Proxy failures fail the run instead of falling back to direct access. VPS egress can reduce runner-IP rate limiting but does not guarantee YouTube will never return a 429 or a bot challenge.
+
+Local runs need no VPS settings or proxy. To use an existing HTTP proxy (no credentials), set `YT_LIVE_PROXY_URL` to `http://host:port` with no trailing slash:
+
+```sh
+env YT_LIVE_PROXY_URL=http://127.0.0.1:3128 npm run test-browser live
+```
+
 ### Desktop Browser Profiles
 
 Watch mode uses these persistent profiles:
