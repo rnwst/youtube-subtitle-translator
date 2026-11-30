@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {buildFixtures, launch, install} from '../harness.js';
+import {signInYouTube, transferYouTubeSession} from './sign-in.js';
 import {productionParsers, validateMetadata, validateNativeCaptions,
   validateTranscript, readPlayerState, validatePlayer} from '../contracts.js';
 import {Unverified, KnownLimitation, liveVideos, until, untilContent,
@@ -13,6 +14,12 @@ import {Unverified, KnownLimitation, liveVideos, until, untilContent,
   from './support.js';
 
 export function liveSuite(browserName) {
+  const authenticate = process.env.YT_LIVE_AUTH === '1';
+  const credentials = authenticate ? {email: process.env.YT_ACCOUNT_EMAIL,
+    password: process.env.YT_ACCOUNT_PWD} : undefined;
+  // The extension build and browser subprocesses do not need credentials.
+  delete process.env.YT_ACCOUNT_EMAIL;
+  delete process.env.YT_ACCOUNT_PWD;
   const videos = liveVideos();
   const report = {mode: 'live', browser: browserName,
     started: new Date().toISOString(),
@@ -22,10 +29,41 @@ export function liveSuite(browserName) {
   let parsers;
 
   before(async t => {
+    if (authenticate) report.authentication = {outcome: 'unverified'};
+    if (authenticate && (!credentials.email || !credentials.password)) {
+      const reason = 'sign-in-credentials-missing';
+      report.authentication.reason = reason;
+      throw new Unverified(`${reason}: set YT_ACCOUNT_EMAIL and ` +
+        'YT_ACCOUNT_PWD');
+    }
     artifacts = await buildFixtures(browserName, undefined, {live: true});
-    browser = await launch(artifacts.directory, browserName);
+    browser = await launch(artifacts.directory, browserName, {authenticate});
     report.version = await browser.version();
     t.diagnostic(`LIVE YouTube checks: ${report.version}`);
+    if (authenticate) {
+      let loginBrowser;
+      try {
+        // Google rejects automated Firefox sign-in. Authenticate in Chromium,
+        // then verify the transferred YouTube session in the test browser.
+        loginBrowser = browserName === 'firefox' ?
+          await launch(artifacts.directory, 'chromium', {authenticate}) :
+          browser;
+        await signInYouTube(loginBrowser, credentials);
+        if (loginBrowser !== browser) {
+          await transferYouTubeSession(loginBrowser, browser);
+        }
+        report.authentication = {outcome: 'pass'};
+      } catch (error) {
+        report.authentication = failure(error);
+        // Omit raw authenticated-page data from launch/transfer errors.
+        throw new Unverified(report.authentication.reason);
+      } finally {
+        credentials.email = credentials.password = undefined;
+        if (loginBrowser && loginBrowser !== browser) {
+          await loginBrowser.close();
+        }
+      }
+    }
     await install(browser, artifacts.production);
     parsers = await productionParsers();
     report.setup = 'pass';

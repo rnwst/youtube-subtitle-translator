@@ -39,19 +39,33 @@ jobs:
           test -x "$browser_path"
           echo '${{ matrix.executable }}'"=$browser_path" >> "$GITHUB_ENV"
           "$browser_path" --version
+      - name: Download Chromium for Firefox sign-in
+        if: ${{ matrix.browser == 'firefox' }}
+        shell: bash
+        run: |
+          npx puppeteer browsers install 'chromium@latest' --format '{{path}}' > "$RUNNER_TEMP/login-browser-install.txt"
+          cat "$RUNNER_TEMP/login-browser-install.txt"
+          browser_path="$(tail -n 1 "$RUNNER_TEMP/login-browser-install.txt")"
+          test -x "$browser_path"
+          echo "PUPPETEER_EXECUTABLE_PATH=$browser_path" >> "$GITHUB_ENV"
+          "$browser_path" --version
       - name: Fixture checks on latest browser
         run: npm run test-browser:${{ matrix.browser }}
       - name: Live YouTube checks on latest browser
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         env:
           YT_LIVE_REPORT_DIR: ${{ runner.temp }}/youtube-live
+          YT_LIVE_AUTH: '1'
+          BROWSER_HEADFUL: '1'
+          YT_ACCOUNT_EMAIL: ${{ secrets.YT_ACCOUNT_EMAIL }}
+          YT_ACCOUNT_PWD: ${{ secrets.YT_ACCOUNT_PWD }}
           VPS_PROXY_HOST: ${{ vars.VPS_PROXY_HOST }}
           VPS_PROXY_KNOWN_HOSTS: ${{ vars.VPS_PROXY_KNOWN_HOSTS }}
           VPS_PROXY_SSH_KEY: ${{ secrets.VPS_PROXY_SSH_KEY }}
         run: |
           # Let Actions signal the wrapper directly on cancellation.
           exec bash scripts/with-actions-runner-proxy.sh \
-            npm run test-browser:${{ matrix.browser }} live
+            xvfb-run -a npm run test-browser:${{ matrix.browser }} live
       - name: Upload sanitized live results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
