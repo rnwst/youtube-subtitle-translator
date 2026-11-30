@@ -217,6 +217,8 @@ export async function observePage(page) {
     if (!kind || responses.length >= 100) return;
     const entry = {kind, status: response.status(),
       videoId: url.searchParams.get('v'), lang: url.searchParams.get('lang'),
+      trackKind: url.searchParams.get('kind'),
+      trackName: url.searchParams.get('name'),
       translated: Boolean(url.searchParams.get('tlang')), bytes: 0};
     responses.push(entry);
     const task = (async () => {

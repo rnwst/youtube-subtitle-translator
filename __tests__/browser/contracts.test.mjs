@@ -7,7 +7,8 @@ import {liveProxyOptions} from './harness.js';
 import {signInState, signInYouTube, youTubeSessionCookies,
   transferYouTubeSession} from './live/sign-in.js';
 import {productionParsers, validateMetadata, validateNativeCaptions,
-  validateTranscript, validatePlayer} from './contracts.js';
+  validateTranscript, validatePlayer, nativeSourceSamples,
+  readSubtitleRendering} from './contracts.js';
 import {liveVideos, responseJSON, failure, Unverified, KnownLimitation,
   navigationFailure, nativeCaptionResponses, overallOutcome}
   from './live/support.js';
@@ -263,6 +264,59 @@ test('saved transcript samples obey the same contract as live responses',
       assert.throws(() => validateTranscript(data, 'Z9PRhksKFqU',
         parseTranscriptPanel));
     }
+  });
+
+test('rendering evidence includes late source responses, not other tracks',
+  async () => {
+    const {parseCaptions} = await productionParsers();
+    const videoId = 'abcdefghijk';
+    const track = {languageCode: 'pl', baseUrl:
+      `https://www.youtube.com/api/timedtext?v=${videoId}&lang=pl`};
+    const source = {kind: 'native', videoId, lang: 'pl', status: 200,
+      complete: true, body: JSON.stringify({events: [{tStartMs: 1000,
+        dDurationMs: 1000, segs: [{utf8: 'Native source'}]}]})};
+    const responses = [{...source, lang: 'en'}, {...source, translated: true},
+      {...source, trackKind: 'asr'}, {...source, trackName: 'another-track'},
+      {...source, videoId: 'another-video'}, {...source, status: 429},
+      {...source, unreadable: true}, {...source, body: ''},
+      {...source, complete: false}];
+    assert.deepEqual(nativeSourceSamples(responses, videoId, track,
+      parseCaptions), []);
+    responses.push(source);
+    assert.deepEqual(nativeSourceSamples(responses, videoId, track,
+      parseCaptions), [{source: 'native',
+      cues: [{start: 1, end: 2, text: 'Native source'}]}]);
+  });
+
+test('rendering requires exact source text at the right time in one overlay',
+  () => {
+    const native = {source: 'native',
+      cues: [{start: 10, end: 20, text: 'Native source'}]};
+    const panel = {source: 'transcript',
+      cues: [{start: 10, end: 20, text: 'Transcript formatting differs'}]};
+    const state = (samples, {time = 12, text = 'Native source', count = 1,
+      hidden = false, ad = false} = {}) =>
+      runInNewContext(`(${readSubtitleRendering.toString()})(samples)`, {
+        samples,
+        document: {
+          querySelector: () => ({matches: () => ad, querySelector: () => ({
+            currentTime: time, duration: 100, readyState: 4, paused: true,
+          })}),
+          querySelectorAll: () => Array.from({length: count}, () => ({
+            hidden, querySelector: () => ({textContent: text}),
+          })),
+        },
+      });
+    assert.equal(state([panel]).matched, false);
+    assert.equal(state([native, panel]).matchedSource, 'native');
+    assert.equal(state([native, panel]).matched, true);
+    assert.equal(state([native, panel],
+      {text: 'Transcript formatting differs'}).matchedSource, 'transcript');
+    for (const change of [{time: 20}, {text: 'Wrong text'}, {count: 0},
+      {count: 2}, {hidden: true}, {ad: true}]) {
+      assert.equal(state([native, panel], change).matched, false);
+    }
+    assert(!JSON.stringify(state([native, panel])).includes('Native source'));
   });
 
 test('CC contract detects selector and state drift', () => {
