@@ -320,14 +320,15 @@ export function liveSuite(browserName) {
               document.querySelectorAll('.subtitle-container').length === 1 &&
               !document.querySelector('[data-live-old-ui]'), video.videoId)),
           'Back navigation must remount exactly one fresh overlay');
-          const final = await page.evaluate(() => ({
-            timeOrigin: performance.timeOrigin, finish: window.__eldLive.finish,
-            start: window.__eldLive.start,
-          }));
-          assert.equal(final.timeOrigin, initial.timeOrigin,
+          assert.equal(await page.evaluate(() => performance.timeOrigin),
+            initial.timeOrigin,
             'The live check must exercise same-document navigation');
-          assert(final.start > 0 && final.finish > initial.finish,
-            'YouTube must emit the navigation events modeled by the fixture');
+          // Cached metadata can remount the overlay before YouTube dispatches
+          // its navigation-finish event. Observe it instead of racing it.
+          assert(await until(() => page.evaluate(finish =>
+            window.__eldLive.start > 0 && window.__eldLive.finish > finish,
+          initial.finish), 10000),
+          'YouTube must emit the navigation events modeled by the fixture');
         }, 150000);
       });
   }
