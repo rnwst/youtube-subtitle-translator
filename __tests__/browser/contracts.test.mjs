@@ -1,8 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import {runInNewContext} from 'node:vm';
 import {browserTestArgs} from '../../scripts/test-browser.js';
 import {liveProxyOptions} from './harness.js';
+import {signInState, signInYouTube, youTubeSessionCookies,
+  transferYouTubeSession} from './live/sign-in.js';
 import {productionParsers, validateMetadata, validateNativeCaptions,
   validateTranscript, validatePlayer} from './contracts.js';
 import {liveVideos, responseJSON, failure, Unverified, KnownLimitation,
@@ -69,6 +72,155 @@ test('live proxy rejects malformed URLs without logging their contents', () => {
       !error.message.includes('do-not-log'));
   }
 });
+
+test('live sign-in recognizes only Google forms and a YouTube session', () => {
+  const accounts = 'https://accounts.google.com';
+  const state = (step, origin, pathname,
+    {fields = [], signedIn, text = ''} = {}) =>
+    runInNewContext(`(${signInState.toString()})(step)`, {
+      step, location: {origin, pathname},
+      window: {ytcfg: {get: key => key === 'LOGGED_IN' && signedIn}},
+      document: {body: {innerText: text},
+        querySelector: selector => fields.includes(selector) ?
+          {checkVisibility: () => true, getAttribute: () => null} : null},
+    });
+  const password = {fields: ['input[name="Passwd"][type=password]']};
+  assert.equal(state('email', accounts, '/v3/signin/identifier',
+    {fields: ['#identifierId']}), 'ready');
+  assert.equal(state('password', accounts, '/v3/signin/challenge/pwd',
+    password), 'ready');
+  assert.equal(state('password', 'https://example.com',
+    '/v3/signin/challenge/pwd', password), 'unexpected-origin');
+  assert.equal(state('session', accounts, '/v3/signin/challenge/totp'),
+    'verification-required');
+  assert.equal(state('password', accounts, '/v3/signin/rejected'),
+    'google-rejected');
+  assert.equal(state('password', accounts, '/v3/signin/rejected', {
+    text: 'This browser or app may not be secure. do-not-log@example.com',
+  }), 'browser-not-secure');
+  assert.equal(state('session', 'https://www.youtube.com', '/'), null);
+  assert.equal(state('session', 'https://www.youtube.com', '/',
+    {signedIn: true}), 'signed-in');
+  assert.equal(state('session', 'https://accounts.youtube.com', '/'), null);
+  assert.equal(state('session', 'https://accounts.google.co.uk', '/'), null);
+  assert.equal(state('password', 'https://accounts.youtube.com', '/',
+    password), 'unexpected-origin');
+});
+
+test('live sign-in submits each form once and stops at verification',
+  async () => {
+    async function attempt(passwordState, sessionState) {
+      const events = [];
+      const harmlessError = {name: 'TimeoutError', message: 'do-not-log'};
+      const states = {email: 'ready', password: passwordState,
+        session: sessionState};
+      const page = {
+        on: () => {},
+        goto: async url => ({ok: () => new URL(url).origin ===
+          'https://accounts.google.com'}),
+        waitForFunction: async (_fn, _opts, step) => {
+          if (!states[step]) throw harmlessError;
+          return {jsonValue: async () => states[step], dispose: async () => {}};
+        },
+        waitForSelector: async selector => ({evaluate: async () => true,
+          type: async () => events.push(selector),
+          press: async key => {
+            assert.equal(key, 'Enter');
+            events.push('submit');
+          }, dispose: async () => {}}),
+        $: async () => ({evaluate: async () => true,
+          click: async () => events.push('submit'), dispose: async () => {}}),
+        isClosed: () => false,
+        close: async () => events.push('close'),
+      };
+      const result = await signInYouTube({newPage: async () => page},
+        {email: 'test@example.com', password: 'placeholder'}).then(
+        () => 'pass', error => failure(error).reason);
+      return {result, events};
+    }
+    const email = ['#identifierId', 'submit'];
+    const both = [...email, 'input[name="Passwd"][type=password]', 'submit'];
+    assert.deepEqual(await attempt('ready', 'signed-in'),
+      {result: 'pass', events: [...both, 'close']});
+    assert.deepEqual(await attempt('verification-required'), {
+      result: 'sign-in-verification-required', events: [...email, 'close'],
+    });
+    assert.deepEqual(await attempt('google-rejected'), {
+      result: 'sign-in-google-rejected', events: [...email, 'close'],
+    });
+    assert.deepEqual(await attempt('browser-not-secure'), {
+      result: 'sign-in-browser-not-secure', events: [...email, 'close'],
+    });
+    assert.deepEqual(await attempt('ready'), {
+      result: 'sign-in-session-timeout', events: [...both, 'close'],
+    });
+  });
+
+test('sign-in reports failed redirects without exposing the navigation URL',
+  async () => {
+    let failed;
+    let closed = false;
+    const page = {
+      on: (event, callback) => { failed = callback; },
+      mainFrame: () => page,
+      goto: async () => {
+        const message = 'net::ERR_TUNNEL_CONNECTION_FAILED ' +
+          'https://accounts.google.co.uk/?token=do-not-log';
+        failed({isNavigationRequest: () => true, frame: () => page,
+          failure: () => ({errorText: message})});
+        throw new Error(message);
+      },
+      isClosed: () => false,
+      close: async () => { closed = true; },
+    };
+    await assert.rejects(() => signInYouTube({newPage: async () => page},
+      {email: 'test@example.com', password: 'placeholder'}), error => {
+      assert.deepEqual(failure(error), {outcome: 'unverified',
+        reason: 'sign-in-navigation-failed:net::ERR_TUNNEL_CONNECTION_FAILED'});
+      return true;
+    });
+    assert(closed);
+  });
+
+test('session transfer selects only unpartitioned YouTube cookie data', () => {
+  const cookie = {name: 'session', value: 'placeholder', domain: '.youtube.com',
+    path: '/', secure: true, httpOnly: true, sameSite: 'None', expires: -1,
+    size: 123, priority: 'High', sourceScheme: 'Secure'};
+  assert.deepEqual(youTubeSessionCookies([cookie,
+    {...cookie, domain: '.google.com'},
+    {...cookie, domain: 'youtube.com.example.com'},
+    {...cookie, partitionKey: {sourceOrigin: 'https://www.youtube.com'}},
+  ]), [{name: 'session', value: 'placeholder', domain: '.youtube.com',
+    path: '/', secure: true, httpOnly: true, sameSite: 'None'}]);
+});
+
+test('session transfer verifies the destination and sanitizes cookie errors',
+  async () => {
+    const source = {cookies: async () => [{domain: '.youtube.com',
+      name: 'session', value: 'do-not-log', path: '/'}]};
+    let closed = false;
+    const page = {
+      goto: async () => ({ok: () => true}),
+      waitForFunction: async (fn, _options, step) => {
+        assert.equal(fn, signInState);
+        assert.equal(step, 'session');
+        return {jsonValue: async () => 'signed-in', dispose: async () => {}};
+      },
+      isClosed: () => false,
+      close: async () => { closed = true; },
+    };
+    await transferYouTubeSession(source, {setCookie: async () => {},
+      newPage: async () => page});
+    assert(closed);
+    await assert.rejects(() => transferYouTubeSession(source, {
+      setCookie: async () => { throw new Error('Cookie value: do-not-log'); },
+    }), error => {
+      assert.deepEqual(failure(error), {outcome: 'unverified',
+        reason: 'sign-in-session-transfer-failed'});
+      assert(!error.cause);
+      return true;
+    });
+  });
 
 test('metadata rejects wrong video identity and missing fields', () => {
   const metadata = {videoDetails: {videoId: 'Z9PRhksKFqU'}, captions: {

@@ -85,7 +85,8 @@ export function liveProxyOptions(value, firefox) {
   }};
 }
 
-export async function launch(directory, name = 'chromium') {
+export async function launch(directory, name = 'chromium',
+  {authenticate = false} = {}) {
   const firefox = name === 'firefox';
   const {args: proxyArgs = [], ...proxyOptions} = liveProxyOptions(
     process.env.YT_LIVE_PROXY_URL, firefox);
@@ -107,8 +108,13 @@ export async function launch(directory, name = 'chromium') {
       headless: process.env.BROWSER_HEADFUL !== '1',
       ...(executablePath ? {executablePath} : {}),
       ...proxyOptions,
+      // Google rejects Chromium's explicit automation mode during sign-in.
+      // Apply this only when authenticating the live test profile.
+      ...(!firefox && authenticate ?
+        {ignoreDefaultArgs: ['--enable-automation']} : {}),
       args: [...(!firefox && process.env.CI ? ['--no-sandbox'] : []),
-        ...proxyArgs],
+        ...proxyArgs, ...(!firefox && authenticate ?
+          ['--disable-blink-features=AutomationControlled'] : [])],
     });
     browsers.set(browser, name);
     return browser;
