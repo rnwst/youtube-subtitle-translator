@@ -51,9 +51,45 @@ async function debuggingPort() {
   throw new Error('No free Firefox debug port (3000, 3001, 3002, or 5173)');
 }
 
+export function liveProxyOptions(value, firefox) {
+  if (value === undefined) return {};
+  // Require a bare HTTP authority and an explicit port (including port 80,
+  // which URL.port would normalize away).
+  const match = /^http:\/\/(?:\[[\da-f:.]+\]|[a-z\d.-]+):(\d+)$/i.exec(value);
+  const port = Number(match?.[1]);
+  const hostname = match && URL.canParse(value) ? new URL(value).hostname : '';
+  const ipv6 = hostname.startsWith('[');
+  const dnsName = hostname.replace(/\.$/, '');
+  const validHost = ipv6 || (dnsName.length <= 253 && dnsName.split('.')
+    .every(label => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(label)));
+  if (!validHost || !(port >= 1 && port <= 65535)) {
+    throw new Error('YT_LIVE_PROXY_URL must be http://host:port ' +
+      'with no credentials, path, query, or fragment.');
+  }
+  if (!firefox) {
+    // Use a single proxy without a DIRECT fallback. Chromium's implicit
+    // loopback bypass remains in effect, and CDP uses a pipe.
+    return {args: [`--proxy-server=http://${hostname}:${port}`,
+      '--disable-quic']};
+  }
+  const host = ipv6 ? hostname.slice(1, -1) : hostname;
+  return {extraPrefsFirefox: {
+    'network.proxy.type': 1,
+    'network.proxy.http': host,
+    'network.proxy.http_port': port,
+    'network.proxy.ssl': host,
+    'network.proxy.ssl_port': port,
+    'network.proxy.no_proxies_on': 'localhost,127.0.0.1',
+    'network.proxy.failover_direct': false,
+    'network.http.http3.enable': false,
+  }};
+}
+
 export async function launch(directory, name = 'chromium') {
-  const profile = await fs.mkdtemp(path.join(directory, 'profile-'));
   const firefox = name === 'firefox';
+  const {args: proxyArgs = [], ...proxyOptions} = liveProxyOptions(
+    process.env.YT_LIVE_PROXY_URL, firefox);
+  const profile = await fs.mkdtemp(path.join(directory, 'profile-'));
   const executablePath = firefox ? process.env.FIREFOX_EXECUTABLE_PATH :
     process.env.PUPPETEER_EXECUTABLE_PATH;
   if (!firefox) {
@@ -70,7 +106,9 @@ export async function launch(directory, name = 'chromium') {
         {pipe: true, enableExtensions: true}),
       headless: process.env.BROWSER_HEADFUL !== '1',
       ...(executablePath ? {executablePath} : {}),
-      args: !firefox && process.env.CI ? ['--no-sandbox'] : [],
+      ...proxyOptions,
+      args: [...(!firefox && process.env.CI ? ['--no-sandbox'] : []),
+        ...proxyArgs],
     });
     browsers.set(browser, name);
     return browser;

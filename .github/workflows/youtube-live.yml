@@ -45,7 +45,13 @@ jobs:
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         env:
           YT_LIVE_REPORT_DIR: ${{ runner.temp }}/youtube-live
-        run: npm run test-browser:${{ matrix.browser }} live
+          VPS_PROXY_HOST: ${{ vars.VPS_PROXY_HOST }}
+          VPS_PROXY_KNOWN_HOSTS: ${{ vars.VPS_PROXY_KNOWN_HOSTS }}
+          VPS_PROXY_SSH_KEY: ${{ secrets.VPS_PROXY_SSH_KEY }}
+        run: |
+          # Let Actions signal the wrapper directly on cancellation.
+          exec bash scripts/with-actions-runner-proxy.sh \
+            npm run test-browser:${{ matrix.browser }} live
       - name: Upload sanitized live results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

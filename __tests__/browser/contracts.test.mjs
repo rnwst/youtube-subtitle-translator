@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {browserTestArgs} from '../../scripts/test-browser.js';
+import {liveProxyOptions} from './harness.js';
 import {productionParsers, validateMetadata, validateNativeCaptions,
   validateTranscript, validatePlayer} from './contracts.js';
 import {liveVideos, responseJSON, failure, Unverified, KnownLimitation,
@@ -32,6 +33,40 @@ test('live video configuration rejects invalid selections', () => {
   for (const value of ['', 'not-a-video', 'Z9PRhksKFqU:en',
     'Z9PRhksKFqU:pl,', 'Z9PRhksKFqU:pl:extra']) {
     assert.throws(() => liveVideos(value), /YT_LIVE_VIDEOS/);
+  }
+});
+
+test('live HTTP proxy is optional and configured for each browser', () => {
+  assert.deepEqual(liveProxyOptions(undefined, false), {});
+  assert.deepEqual(liveProxyOptions(undefined, true), {});
+  assert.deepEqual(liveProxyOptions('http://127.0.0.1:3128', false), {
+    args: ['--proxy-server=http://127.0.0.1:3128', '--disable-quic'],
+  });
+  assert.deepEqual(liveProxyOptions('http://proxy.example:80', true), {
+    extraPrefsFirefox: {
+      'network.proxy.type': 1,
+      'network.proxy.http': 'proxy.example',
+      'network.proxy.http_port': 80,
+      'network.proxy.ssl': 'proxy.example',
+      'network.proxy.ssl_port': 80,
+      'network.proxy.no_proxies_on': 'localhost,127.0.0.1',
+      'network.proxy.failover_direct': false,
+      'network.http.http3.enable': false,
+    },
+  });
+});
+
+test('live proxy rejects malformed URLs without logging their contents', () => {
+  for (const value of ['', '127.0.0.1:3128', 'https://localhost:3128',
+    'http://localhost', 'http://localhost:0', 'http://localhost:65536',
+    'http://localhost:abc', 'http://localhost:3128/',
+    'http://localhost:3128?query', 'http://localhost:3128#fragment',
+    'http://user:do-not-log@localhost:3128', 'http://:3128',
+    'http://invalid..host:3128', 'http://[bad]:3128',
+    'http://localhost:3128\n']) {
+    assert.throws(() => liveProxyOptions(value, false), error =>
+      error.message.startsWith('YT_LIVE_PROXY_URL') &&
+      !error.message.includes('do-not-log'));
   }
 });
 
