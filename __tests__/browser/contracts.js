@@ -84,6 +84,48 @@ export function validateTranscript(data, videoId, parseTranscriptPanel) {
   return validateCues(cues);
 }
 
+/** Collect source downloads, including arrivals after native checks. */
+export function nativeSourceSamples(responses, videoId, track, parseCaptions) {
+  if (!track) return [];
+  const params = new URL(track.baseUrl).searchParams;
+  return responses.filter(entry => entry.kind === 'native' &&
+    entry.videoId === videoId && entry.complete && entry.status === 200 &&
+    !entry.unreadable && entry.body?.trim() && !entry.translated &&
+    entry.lang === track.languageCode &&
+    (entry.trackKind ?? '') === (params.get('kind') ?? track.kind ?? '') &&
+    (entry.trackName ?? '') === (params.get('name') ?? '')).map(entry => {
+    let data;
+    try { data = JSON.parse(entry.body); } catch {
+      assert.fail('Source caption response must contain supported JSON');
+    }
+    return {source: 'native',
+      cues: validateNativeCaptions(data, parseCaptions)};
+  });
+}
+
+/** Runs in the page; return measurements, never captions or signed URLs. */
+export function readSubtitleRendering(samples) {
+  const player = document.querySelector('#movie_player');
+  const video = player?.querySelector('video');
+  const time = video?.currentTime;
+  const nodes = document.querySelectorAll('.subtitle-container');
+  const text = nodes[0]?.querySelector('.original-subtitle')?.textContent
+    ?.replace(/\s+/g, ' ').trim() ?? '';
+  const active = samples.map(sample => ({source: sample.source,
+    cue: sample.cues.find(cue => cue.start <= time && time < cue.end)}));
+  const match = active.find(sample => sample.cue &&
+    sample.cue.text.replace(/\s+/g, ' ').trim() === text);
+  const ad = Boolean(player?.matches('.ad-showing, .ad-interrupting'));
+  const hidden = nodes.length === 1 ? nodes[0].hidden : null;
+  return {time: Number.isFinite(time) ? time : null,
+    duration: Number.isFinite(video?.duration) ? video.duration : null,
+    readyState: video?.readyState ?? 0, mediaError: Boolean(video?.error),
+    paused: video?.paused ?? true, ad, overlays: nodes.length, hidden,
+    hasText: Boolean(text), hasExpectedCue: active.some(sample => sample.cue),
+    samples: samples.length, matchedSource: match?.source ?? null,
+    matched: nodes.length === 1 && !hidden && !ad && Boolean(match)};
+}
+
 /** Executed inside either the real page or the fixture page. */
 export function readPlayerState() {
   const player = document.querySelector('#movie_player');

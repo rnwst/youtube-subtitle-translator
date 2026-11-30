@@ -13,7 +13,7 @@ export async function fixture(browser, t, options = {}) {
     language = 'de', audioLanguage, existingEnglish = false,
     adStartup = 0, panel = false, panelStatus = 200,
     panelEnglishStatus = 200, emptyEnglish = false,
-    panelDelayed = false} = options;
+    panelDelayed = false, delayedSource = false} = options;
   const version = await browser.version();
   const parsers = await productionParsers();
   const page = await browser.newPage();
@@ -33,12 +33,16 @@ export async function fixture(browser, t, options = {}) {
   let release;
   const gate = delayed ? new Promise(resolve => release = resolve) :
     Promise.resolve();
+  let releaseSource;
+  const sourceGate = delayedSource ?
+    new Promise(resolve => releaseSource = resolve) : Promise.resolve();
   t.after(async () => {
     if (!t.passed) t.diagnostic(JSON.stringify({
       browser: version, scenario, requests, panelRequests,
       logs, errors, documents,
     }));
     release?.();
+    releaseSource?.();
     releasePanel?.();
     if (!page.isClosed()) await page.close();
   });
@@ -219,6 +223,8 @@ export async function fixture(browser, t, options = {}) {
           await new Promise(resolve => setTimeout(resolve, 1500));
         }
         await gate;
+        if (url.searchParams.get('lang') === language &&
+            !url.searchParams.has('tlang')) await sourceGate;
         if (aborted(request)) return;
         const bad = scenario === 'fresh-signature' &&
           url.searchParams.get('signature') !== 'fresh';
@@ -256,6 +262,7 @@ export async function fixture(browser, t, options = {}) {
   return {page, requests, panelRequests, logs, errors, startupFailed,
     translationFailed, releasePanel: () => releasePanel?.(),
     release: () => release?.(),
+    releaseSource: () => releaseSource?.(),
     documents: () => documents,
     open: () => page.goto(watchURL, {waitUntil: 'load'}),
     mounted: () => page.waitForSelector('.subtitle-word', {timeout: 15000})};

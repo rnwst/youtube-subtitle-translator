@@ -4,7 +4,8 @@ import fs from 'node:fs/promises';
 import {buildFixtures, launch, install, translations} from './harness.js';
 import {fixture, watchURL} from './fixture.js';
 import {productionParsers, readPlayerState, validatePlayer, validateMetadata,
-  validateNativeCaptions, validateTranscript} from './contracts.js';
+  validateNativeCaptions, validateTranscript, nativeSourceSamples,
+  readSubtitleRendering} from './contracts.js';
 import {observePage, pageMetadata, responseJSON, until, clickNativeCC}
   from './live/support.js';
 
@@ -78,6 +79,50 @@ for (const panel of [false, true]) {
     await healthy(f);
   });
 }
+
+test('live rendering observes source captions arriving after transcript checks',
+  async t => {
+    const f = await fixture(productionBrowser, t, {scenario: 'fresh-signature',
+      language: 'pl', panel: true, existingEnglish: true, delayedSource: true});
+    const capture = await observePage(f.page);
+    t.after(() => capture.close());
+    const parsers = await productionParsers();
+    await f.open();
+    const videoId = new URL(watchURL).searchParams.get('v');
+    const metadata = await until(() => f.page.evaluate(pageMetadata, videoId));
+    const track = validateMetadata(metadata, videoId, 'pl')[0];
+    assert(await until(() => capture.responses.some(entry =>
+      entry.kind === 'native' && entry.complete && entry.lang === 'en')));
+    const sources = () => nativeSourceSamples(capture.responses, videoId,
+      track, parsers.parseCaptions);
+    assert.deepEqual(sources(), [], 'Only the other language has arrived');
+
+    // Reproduce the live suite obtaining transcript evidence while the native
+    // source request is still in flight. The extension will use native timing.
+    await f.page.evaluate(params => fetch('/youtubei/v1/get_panel', {
+      method: 'POST', body: JSON.stringify({params}),
+    }).then(response => response.text()).then(() => {}),
+    parsers.encodePanelParams(videoId, '.pl'));
+    const panel = await until(() => capture.responses.find(entry =>
+      entry.kind === 'panel' && entry.complete));
+    const transcript = {source: 'transcript', cues: validateTranscript(
+      responseJSON(panel), videoId, parsers.parseTranscriptPanel)};
+    assert.deepEqual(sources(), []);
+    f.releaseSource();
+    await f.mounted();
+    await f.page.$eval('video', video => {
+      video.currentTime = 12;
+      video.dispatchEvent(new Event('seeking'));
+    });
+    assert(await until(() => sources().length));
+    assert.equal((await f.page.evaluate(readSubtitleRendering,
+      [transcript])).matched, false,
+    'A frozen transcript-only reference rejects correct native rendering');
+    assert(await until(() => f.page.evaluate(readSubtitleRendering,
+      [...sources(), transcript]).then(state =>
+      state.matched && state.matchedSource === 'native')));
+    await healthy(f);
+  });
 
 test('live CC checks observe a transient trusted state change', async t => {
   const f = await fixture(productionBrowser, t);

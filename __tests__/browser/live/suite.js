@@ -6,7 +6,8 @@ import os from 'node:os';
 import {buildFixtures, launch, install} from '../harness.js';
 import {signInYouTube, transferYouTubeSession} from './sign-in.js';
 import {productionParsers, validateMetadata, validateNativeCaptions,
-  validateTranscript, readPlayerState, validatePlayer} from '../contracts.js';
+  validateTranscript, readPlayerState, validatePlayer, nativeSourceSamples,
+  readSubtitleRendering} from '../contracts.js';
 import {Unverified, KnownLimitation, liveVideos, until, untilContent,
   responseJSON,
   observePage, pageMetadata, availability, failure, navigationFailure,
@@ -188,7 +189,8 @@ export function liveSuite(browserName) {
             }
           });
 
-        let sourceCues;
+        let sourceTrack;
+        let transcriptCues;
         await check('native timedtext response contract', async () => {
           if (!controls) throw new Unverified('player-prerequisite');
           const native = () => capture.responses.filter(entry =>
@@ -205,12 +207,7 @@ export function liveSuite(browserName) {
           }
           const successful = nativeCaptionResponses(responses);
           for (const entry of successful) {
-            const cues = validateNativeCaptions(responseJSON(entry),
-              parsers.parseCaptions);
-            if (!entry.translated &&
-                entry.lang?.split('-')[0] === video.language.split('-')[0]) {
-              sourceCues = cues;
-            }
+            validateNativeCaptions(responseJSON(entry), parsers.parseCaptions);
           }
           return {responses: successful.length};
         });
@@ -224,6 +221,7 @@ export function liveSuite(browserName) {
               .sort((a, b) => Number(a.kind === 'asr') -
                 Number(b.kind === 'asr'))[0];
             if (!track) throw new Unverified('configured-track-unavailable');
+            if (language === video.language) sourceTrack = track;
             assert(typeof track.vssId === 'string' && track.vssId,
               'Transcript selection requires the actual track vssId');
             const operationId = `live-${language}`;
@@ -255,16 +253,13 @@ export function liveSuite(browserName) {
               parsers.parseTranscriptPanel);
             assert.equal(response.outcome, 'success',
               'The extension must parse the successful transcript response');
-            if (language === video.language && !sourceCues) sourceCues = cues;
+            if (language === video.language) transcriptCues = cues;
             return {cues: cues.length};
           });
         }
 
         const rendered = await check('live source subtitle rendering',
           async () => {
-            if (!sourceCues) {
-              throw new Unverified('source-captions-prerequisite');
-            }
             const media = await until(() => page.$eval('#movie_player video',
               video => video.readyState > 0), 10000);
             if (!media) throw new Unverified('media-unavailable');
@@ -274,26 +269,36 @@ export function liveSuite(browserName) {
             // follows the seek. Direct currentTime assignment can stall MSE.
             await page.focus('#movie_player');
             await page.keyboard.press('1');
-            const matched = await until(() => page.evaluate(cues => {
-              const video = document.querySelector('#movie_player video');
-              const time = video.currentTime;
-              const cue = cues.find(cue => cue.start <= time && time < cue.end);
-              const nodes = document.querySelectorAll('.subtitle-container');
-              // Caption timing is meaningful during buffering too. Observe
-              // the real clock and rendered text together, not a later sample
-              // after media delivery may have reset the player's clock.
-              return time >= video.duration * 0.09 && cue &&
-                nodes.length === 1 && !nodes[0].hidden &&
-                nodes[0].querySelector('.original-subtitle')?.textContent
-                  .replace(/\s+/g, ' ').trim() ===
-                    cue.text.replace(/\s+/g, ' ').trim();
-            }, sourceCues), 20000);
-            if (!matched && await page.$eval('#movie_player video',
-              video => Boolean(video.error) || video.readyState === 0)) {
-              throw new Unverified('media-unavailable');
+            let state;
+            const matched = await until(async () => {
+              // Native source captions can finish during the transcript checks
+              // or the seek. The overlay may use either transport; their cue
+              // boundaries/text need not be identical. Require an exact match
+              // to an observed response for the selected source track.
+              const samples = nativeSourceSamples(capture.responses,
+                video.videoId, sourceTrack, parsers.parseCaptions);
+              if (transcriptCues) samples.push({source: 'transcript',
+                cues: transcriptCues});
+              state = await page.evaluate(readSubtitleRendering, samples);
+              return state.matched && state.duration > 0 &&
+                state.time >= state.duration * 0.09;
+            }, 20000);
+            if (!matched) {
+              t.diagnostic(`Subtitle rendering: ${JSON.stringify(state)}`);
+              if (state.mediaError || state.readyState === 0) {
+                throw new Unverified('media-unavailable');
+              }
+              if (!state.samples) {
+                throw new Unverified('source-captions-prerequisite');
+              }
+              if (!(state.duration > 0 &&
+                  state.time >= state.duration * 0.09)) {
+                throw new Unverified('seek-not-observed');
+              }
             }
             assert(matched,
               'Exactly one overlay must render text from the real response');
+            return {source: state.matchedSource};
           });
 
         await check('real YouTube SPA navigation and remount', async () => {
