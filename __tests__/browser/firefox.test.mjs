@@ -29,6 +29,7 @@ test('Firefox MV2 installation and reinstall restore translation messaging',
     let extension = await install(browser, artifacts.production);
     for (const iteration of [0, 1]) {
       if (iteration) {
+        await extension.optionsPage.close();
         await browser.uninstallExtension(extension.id);
         extension = await install(browser, artifacts.production);
       }

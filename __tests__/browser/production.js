@@ -1,7 +1,8 @@
 import {after, before, test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import {buildFixtures, launch, install, translations} from './harness.js';
+import {buildFixtures, launch, install, translations, browserName}
+  from './harness.js';
 import {fixture, watchURL} from './fixture.js';
 import {productionParsers, readPlayerState, validatePlayer, validateMetadata,
   validateNativeCaptions, validateTranscript, nativeSourceSamples,
@@ -44,6 +45,120 @@ export async function healthy(f) {
     nodes => nodes.length);
   assert.equal(count, 1, 'Exactly one subtitle UI');
 }
+
+test('learning settings, unknown-language fallback and tab-local toggle',
+  {timeout: 40000}, async t => {
+    const browser = await launch(artifacts.directory,
+      browserName(productionBrowser));
+    t.after(() => browser.close());
+    const {optionsPage} = await install(browser, artifacts.production, []);
+    const stored = () => optionsPage.evaluate(() => new Promise(resolve =>
+      chrome.storage.local.get('learningLanguages', data =>
+        resolve(data.learningLanguages ?? []))));
+    assert.deepEqual(await stored(), []);
+    assert.equal(await optionsPage.$eval('#empty', node => node.hidden), false);
+    const f = await fixture(browser, t);
+    await f.open();
+    await f.page.waitForFunction(() =>
+      window.fixtureMessages.includes('VIDEO_METADATA'));
+    assert.equal(await f.page.$('.caption-toggle'), null);
+    assert.equal(f.requests.length, 0);
+
+    async function clickSetting(selector) {
+      // Firefox BiDi cannot activate or send mouse input to privileged pages.
+      // Use extension tab activation and the real form/button event handlers.
+      await optionsPage.evaluate(() => new Promise(resolve =>
+        chrome.tabs.getCurrent(tab =>
+          chrome.tabs.update(tab.id, {active: true}, () => resolve()))));
+      await optionsPage.$eval(selector, button => button.click());
+    }
+    async function add(code, count) {
+      await optionsPage.select('#language', code);
+      await clickSetting('#add');
+      await optionsPage.waitForFunction(count =>
+        !document.querySelector('#settings').disabled &&
+        document.querySelectorAll('#languages li').length === count, {}, count);
+    }
+    await add('pl', 1);
+    await add('de', 2);
+    await f.page.bringToFront();
+    await f.mounted();
+    assert.deepEqual(await stored(), ['pl', 'de']);
+    await clickSetting('[aria-label="Move up: German"]');
+    await optionsPage.waitForFunction(() =>
+      document.querySelector('#languages li span')?.textContent === 'German');
+    assert.deepEqual(await stored(), ['de', 'pl']);
+    // BiDi omits extension-page navigation events, so observe the new form
+    // instead of waiting for a browser navigation notification.
+    await optionsPage.$eval('#settings', fieldset => {
+      fieldset.disabled = true;
+      location.reload();
+    });
+    await optionsPage.waitForFunction(() =>
+      document.querySelector('#settings')?.disabled === false);
+    assert.deepEqual(await stored(), ['de', 'pl']);
+
+    await f.page.bringToFront();
+    await f.mounted();
+    const ccBefore = await f.page.$eval('.ytp-subtitles-button', node =>
+      node.getAttribute('aria-pressed'));
+    await f.page.click('.caption-toggle');
+    await f.page.waitForFunction(() =>
+      document.querySelector('.subtitle-container')?.hidden);
+    assert.equal(await f.page.$eval('.caption-toggle', node =>
+      node.getAttribute('aria-pressed')), 'false');
+    assert.equal(await f.page.$eval('.ytp-subtitles-button', node =>
+      node.getAttribute('aria-pressed')), ccBefore);
+
+    await f.page.evaluate(() => {
+      history.pushState({}, '', '/');
+      document.dispatchEvent(new Event('yt-navigate-finish'));
+    });
+    await f.page.waitForFunction(() =>
+      !document.querySelector('.caption-toggle'));
+    await f.page.evaluate(url => {
+      history.pushState({}, '', url);
+      document.dispatchEvent(new Event('yt-navigate-finish'));
+    }, watchURL);
+    await f.page.waitForSelector('.caption-toggle');
+    assert.equal(await f.page.$eval('.caption-toggle', node =>
+      node.getAttribute('aria-pressed')), 'false');
+    await f.page.waitForSelector('.subtitle-container');
+    assert.equal(await f.page.$eval('.subtitle-container', node => node.hidden),
+      true);
+
+    const other = await fixture(browser, t);
+    await other.open();
+    await other.mounted();
+    assert.equal(await other.page.$eval('.caption-toggle', node =>
+      node.getAttribute('aria-pressed')), 'true');
+    const unknown = await fixture(browser, t, {language: 'pl',
+      existingEnglish: true, unknownLanguage: true});
+    await unknown.open();
+    await unknown.mounted();
+    assert(unknown.requests.some(request => request.lang === 'pl'));
+
+    await clickSetting('[aria-label="Remove: Polish"]');
+    await unknown.page.bringToFront();
+    await unknown.page.waitForFunction(() =>
+      !document.querySelector('.caption-toggle') &&
+      !document.querySelector('.subtitle-container'));
+    await clickSetting('[aria-label="Remove: German"]');
+    await other.page.bringToFront();
+    await other.page.waitForFunction(() =>
+      !document.querySelector('.caption-toggle'));
+    await f.page.bringToFront();
+    await f.page.waitForFunction(() =>
+      !document.querySelector('.caption-toggle'));
+    await add('de', 1);
+    await f.page.bringToFront();
+    await f.page.waitForSelector('.caption-toggle');
+    assert.equal(await f.page.$eval('.caption-toggle', node =>
+      node.getAttribute('aria-pressed')), 'false');
+    await f.page.click('.caption-toggle');
+    await f.mounted();
+    await healthy(f);
+  });
 
 // Verify the live observer's browser APIs on controlled data too. These remain
 // fixture tests: only the explicit live entry points visit the real site.

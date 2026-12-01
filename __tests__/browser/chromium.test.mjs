@@ -28,6 +28,8 @@ for (const pageBeforeInstall of [false, true]) {
       } else {
         await f.open();
       }
+      // First-install onboarding may have focused the settings tab.
+      await page.bringToFront();
       async function translate(worker, expected) {
         await translations(worker, expected);
         await f.mounted();

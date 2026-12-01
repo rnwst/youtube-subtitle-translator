@@ -1,0 +1,57 @@
+:root {
+  color-scheme: light dark;
+  font: 16px/1.6 system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  padding: 24px;
+  font: inherit;
+}
+
+main {
+  max-width: 760px;
+  margin: auto;
+}
+
+h1 {
+  font-size: 1.6rem;
+}
+
+h2 {
+  font-size: 1.25rem;
+}
+
+fieldset {
+  border: 1px solid #888;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+li {
+  padding: 6px 0;
+}
+
+li span {
+  display: inline-block;
+  min-width: 140px;
+}
+
+button,
+select {
+  font: inherit;
+  margin: 4px;
+  padding: 4px 8px;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+#status {
+  min-height: 1.6em;
+}
