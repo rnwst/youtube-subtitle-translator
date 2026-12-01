@@ -110,6 +110,7 @@ function convertMV3ToMV2(manifestV3) {
     'icons',
     'content_scripts',
     'permissions',
+    'options_ui',
     'web_accessible_resources',
     'minimum_chrome_version',
     'browser_specific_settings'
@@ -180,6 +181,9 @@ function adaptManifestToBrowser(manifest, browser) {
  */
 function getFilesToBeSynced(manifest) {
   const files = [];
+  if (manifest.options_ui) {
+    files.push(manifest.options_ui.page, 'options/styles.css');
+  }
   // Content script CSS (the JS will be taken care of by the bundler).
   const contentScripts = manifest.content_scripts ?? [];
   for (const contentScript of contentScripts) {
@@ -410,6 +414,11 @@ export async function build(browser, zip = false,
     }
   }
 
+  // Build the settings page script.
+  if (manifest.options_ui) {
+    await esbuild.build(esbuildOptions('options/index.js', distDir));
+  }
+
   // Build background script.
   const serviceWorker = manifest.background?.service_worker;
   if (serviceWorker) {
@@ -450,7 +459,7 @@ function sourceSnapshot() {
       else files.add(file);
     }
   };
-  for (const directory of ['content', 'background', 'icons']) {
+  for (const directory of ['content', 'background', 'icons', 'options']) {
     collect(directory);
   }
   try {

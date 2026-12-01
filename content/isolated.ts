@@ -4,17 +4,27 @@ import {
   waitForContent,
 } from './lib/utils.js';
 import {
-  registerMetadataListener, getVideoMetadata, getVideoLang,
+  registerMetadataListener, getVideoMetadata,
 } from './lib/metadata.js';
 import {
-  fetchCaptions, getPreferredCaptionTrack, nativeCaptions,
+  fetchCaptions, nativeCaptions,
 } from './lib/captions.js';
 import {observeMessages} from './lib/messages.js';
 import {renderSubtitles} from './lib/subtitles.js';
+import {selectLearningCaption} from './lib/captionSelection.js';
+import {mountCaptionToggle} from './lib/captionToggle.js';
+import {
+  learningLanguages, learningLanguagesKey, readLearningLanguages,
+} from '../settings.js';
+import {YTLanguageCode} from '../types.js';
 
 let videoId: string | null;
 let current = new AbortController();
 let state: 'idle' | 'loading' | 'ready' | 'unavailable' | 'failed' = 'idle';
+let languages: YTLanguageCode[] = [];
+let settingsLoaded = false;
+// YouTube's SPA navigation keeps this tab-local preference alive.
+let captionsEnabled = true;
 
 registerMetadataListener((metadata) => {
   if (metadata.videoDetails.videoId === videoId && metadata.captions &&
@@ -32,17 +42,21 @@ async function main(id: string, signal: AbortSignal) {
   const metadata = await getVideoMetadata(id, signal);
   signal.throwIfAborted();
   if (!metadata.captions) return false;
-  const lang = getVideoLang(metadata as YTVideoMetadataWithCaptions);
-  // The dictionary overlay is for non-English source videos. Leave native
-  // captions alone, and avoid starting acquisition for English videos.
-  if (!lang || lang === 'en') return false;
+  const selection = selectLearningCaption(
+    metadata as YTVideoMetadataWithCaptions, languages,
+  );
+  if (!selection) return false;
+  const {lang, track} = selection;
+  let setVisible = (_value: boolean) => {};
+  mountCaptionToggle(captionsEnabled, (enabled) => {
+    captionsEnabled = enabled;
+    setVisible(enabled);
+  }, signal);
   const tracks =
     metadata.captions.playerCaptionsTracklistRenderer.captionTracks;
-  const track = getPreferredCaptionTrack(tracks, lang);
   const englishTrack = tracks.filter(value => /^en(?:-|$)/i.test(
     value.languageCode)).sort((a, b) =>
     Number(a.kind === 'asr') - Number(b.kind === 'asr'))[0];
-  if (!track) return false;
   // The mobile page creates its playable video after Play is pressed. On
   // desktop, start listening for the user's CC choices right away, even in ads.
   if (onMobile()) await waitForElt('video[src]', signal, 0);
@@ -62,8 +76,9 @@ async function main(id: string, signal: AbortSignal) {
     signal, onMobile() ? 0 : 15000,
   );
   const updateTranslation = renderSubtitles(
-    player, video, captions, lang, signal,
+    player, video, captions, lang, signal, captionsEnabled,
   );
+  setVisible = updateTranslation.setVisible;
   addRewindFastfwdListener();
   signal.addEventListener('abort', removeRewindFastfwdListener, {once: true});
   void translatedCaptions.then((translated) => {
@@ -78,6 +93,7 @@ async function main(id: string, signal: AbortSignal) {
 }
 
 function navigate(force = false) {
+  if (!settingsLoaded) return;
   const next = extractVideoId(document.URL);
   if (next === videoId && !force) return;
   current.abort();
@@ -116,4 +132,18 @@ window.addEventListener('pagehide', () => current.abort());
 window.addEventListener('pageshow', (evt) => {
   if (evt.persisted) navigate(true);
 });
-navigate();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes[learningLanguagesKey]) return;
+  languages = learningLanguages(changes[learningLanguagesKey].newValue);
+  settingsLoaded = true;
+  navigate(true);
+});
+void readLearningLanguages().then((stored) => {
+  // A settings change may have arrived while the initial read was pending.
+  if (settingsLoaded) return;
+  languages = stored;
+  settingsLoaded = true;
+  navigate();
+}).catch((error) => {
+  console.warn('YouTube Subtitle Translator: settings unavailable', error);
+});

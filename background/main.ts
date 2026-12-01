@@ -15,6 +15,10 @@ import notifyAboutURLChange from './lib/notifyAboutURLChange.js';
 
 chrome.runtime.onMessage.addListener(respondToTranslationRequest);
 
+chrome.runtime.onInstalled.addListener((details) => {
+  if (details.reason === 'install') void chrome.runtime.openOptionsPage();
+});
+
 chrome.webNavigation.onHistoryStateUpdated.addListener(
   notifyAboutURLChange,
   // Unfortunately, there doesn't seem to be a way to limit the

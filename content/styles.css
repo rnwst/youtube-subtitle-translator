@@ -1,3 +1,52 @@
+.easy-languages-dict.caption-toggle {
+  color: white;
+  position: relative;
+  display: inline-block;
+  min-width: 40px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+/* YouTube's modern controls add padding to every button SVG. Override those
+ * skin-specific rules and centre the icon inside the native button box. */
+/* stylelint-disable-next-line selector-id-pattern -- YouTube's player ID. */
+:is(#movie_player, #player-container-id)
+.easy-languages-dict.caption-toggle > svg {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: block;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  margin: 0;
+  box-sizing: content-box;
+  pointer-events: none;
+}
+
+/* stylelint-disable-next-line selector-id-pattern -- YouTube's player ID. */
+:is(#movie_player, #player-container-id)
+.easy-languages-dict.caption-toggle::after {
+  display: none;
+}
+
+.easy-languages-dict.caption-toggle[aria-pressed="false"]
+.caption-toggle-active,
+.easy-languages-dict.caption-toggle[aria-pressed="true"]
+.caption-toggle-inactive {
+  display: none;
+}
+
+.easy-languages-dict.caption-toggle:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -2px;
+}
+
 .easy-languages-dict.subtitle-container[hidden] {
   display: none;
 }

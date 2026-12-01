@@ -25,8 +25,8 @@ export function activeCaption(
  */
 export function renderSubtitles(
   player: HTMLElement, video: HTMLVideoElement, captions: Caption[],
-  lang: YTLanguageCode, signal: AbortSignal,
-): (translated: Caption[]) => void {
+  lang: YTLanguageCode, signal: AbortSignal, visible = true,
+): ((translated: Caption[]) => void) & {setVisible: (value: boolean) => void} {
   const container = createElement('subtitle-container');
   const original = createElement('original-subtitle');
   const translation = createElement('translated-subtitle');
@@ -87,7 +87,7 @@ export function renderSubtitles(
     });
   };
   const update = () => {
-    container.hidden = isAdShowing();
+    container.hidden = !visible || isAdShowing();
     if (container.hidden) {
       closeBubble();
       return;
@@ -187,8 +187,11 @@ export function renderSubtitles(
     container.remove();
   }, {once: true});
   play();
-  return (cues) => {
+  return Object.assign((cues: Caption[]) => {
     translated = cues;
     update();
-  };
+  }, {setVisible: (value: boolean) => {
+    visible = value;
+    update();
+  }});
 }

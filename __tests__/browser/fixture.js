@@ -11,6 +11,7 @@ export async function fixture(browser, t, options = {}) {
   const {scenario = 'normal', initialOn = false, delayed = false,
     translatable = false, englishStatus = 200,
     language = 'de', audioLanguage, existingEnglish = false,
+    unknownLanguage = false,
     adStartup = 0, panel = false, panelStatus = 200,
     panelEnglishStatus = 200, emptyEnglish = false,
     panelDelayed = false, delayedSource = false} = options;
@@ -64,7 +65,7 @@ export async function fixture(browser, t, options = {}) {
       baseUrl: `https://www.youtube.com/api/timedtext?v=${videoId}&lang=en-GB`,
     });
   }
-  if (audioLanguage || existingEnglish) {
+  if (!unknownLanguage && (audioLanguage || existingEnglish)) {
     metadata.captions.playerCaptionsTracklistRenderer.audioTracks = [{
       audioTrackId: `${audioLanguage ?? language}.0`, captionTrackIndices: [0],
     }];
@@ -264,7 +265,10 @@ export async function fixture(browser, t, options = {}) {
     release: () => release?.(),
     releaseSource: () => releaseSource?.(),
     documents: () => documents,
-    open: () => page.goto(watchURL, {waitUntil: 'load'}),
+    open: async () => {
+      await page.bringToFront();
+      return page.goto(watchURL, {waitUntil: 'load'});
+    },
     mounted: () => page.waitForSelector('.subtitle-word', {timeout: 15000})};
 }
 

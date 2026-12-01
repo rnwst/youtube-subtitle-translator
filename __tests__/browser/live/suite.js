@@ -65,7 +65,8 @@ export function liveSuite(browserName) {
         }
       }
     }
-    await install(browser, artifacts.production);
+    await install(browser, artifacts.production,
+      [...new Set(videos.map(video => video.language))]);
     parsers = await productionParsers();
     report.setup = 'pass';
   }, {timeout: 120000});

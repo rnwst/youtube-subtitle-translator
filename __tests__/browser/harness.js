@@ -103,7 +103,10 @@ export async function launch(directory, name = 'chromium',
   try {
     const browser = await puppeteer.launch({
       browser: firefox ? 'firefox' : 'chrome', userDataDir: profile,
-      ...(firefox ? {debuggingPort: await debuggingPort()} :
+      ...(firefox ? {debuggingPort: await debuggingPort(),
+        // Firefox treats extension options pages as privileged documents.
+        // Allow BiDi to exercise our settings in this disposable profile.
+        env: {...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1'}} :
         {pipe: true, enableExtensions: true}),
       headless: process.env.BROWSER_HEADFUL !== '1',
       ...(executablePath ? {executablePath} : {}),
@@ -129,13 +132,43 @@ export async function launch(directory, name = 'chromium',
   }
 }
 
-export async function install(browser, directory) {
+export async function install(browser, directory, languages = ['de', 'pl']) {
   const id = await browser.installExtension(directory);
-  if (browserName(browser) === 'firefox') return {id};
+  // First installation opens the real options page in both browsers. Configure
+  // learning languages explicitly: a new user's list is intentionally empty.
+  const waiting = new AbortController();
+  let optionsTarget;
+  try {
+    optionsTarget = await browser.waitForTarget(async target => {
+      if (target.type() !== 'page') return false;
+      if (browserName(browser) !== 'firefox') {
+        return target.url().endsWith('/options/index.html');
+      }
+      // Firefox BiDi omits extension navigation events, leaving target.url()
+      // at about:blank. Inspect the actual document instead.
+      try {
+        const page = await target.page();
+        await page.waitForFunction(() =>
+          location.pathname === '/options/index.html',
+        {polling: 100, signal: waiting.signal});
+        return true;
+      } catch { return false; }
+    });
+  } finally {
+    waiting.abort();
+  }
+  const optionsPage = await optionsTarget.page();
+  await optionsPage.waitForFunction(() =>
+    document.querySelector('#settings')?.disabled === false);
+  if (languages.length) {
+    await optionsPage.evaluate(learningLanguages => new Promise(resolve =>
+      chrome.storage.local.set({learningLanguages}, resolve)), languages);
+  }
+  if (browserName(browser) === 'firefox') return {id, optionsPage};
   const target = await browser.waitForTarget(target =>
     target.type() === 'service_worker' &&
     target.url().startsWith(`chrome-extension://${id}/`));
-  return {id, target, worker: await target.worker()};
+  return {id, optionsPage, target, worker: await target.worker()};
 }
 
 /** Supply fake translation-server responses. The extension still sends real

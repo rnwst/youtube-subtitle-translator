@@ -11,7 +11,7 @@ The scripts exchange messages. Caption replays reference saved requests by ID; a
 
 ### Caption acquisition
 
-1. Start automatically for non-English videos. Language detection uses YouTube metadata, preferring original-audio labels, then audio-track IDs and unambiguous automatic captions. Default/translated tracks and ambiguous manual-caption languages do not establish the spoken language.
+1. Start for videos matching the user's learning languages. Language detection uses YouTube metadata, preferring original-audio labels, then audio-track IDs and unambiguous automatic captions. A recognised source must be in the learning list and have a matching caption track. For unknown sources, use the first available caption language in the user's ordered list. Default/translated tracks and ambiguous manual-caption languages do not establish the spoken language.
 2. Reuse metadata and captions downloaded by YouTube's player (“native captions”), keeping their request context. Native captions have more precise timing.
 3. If native downloads repeatedly return empty responses, fail, or time out after 25 seconds excluding ads, use text and timestamps from YouTube's “Show transcript” service to render subtitles instead. This **transcript fallback** runs without opening the panel.
 4. Prefer cached English captions and existing English tracks over auto-translation. Transcript fallback retrieves English separately from an existing track.
@@ -22,12 +22,19 @@ Fallback implementation: `content/lib/transcriptPanelBridge.ts` and `content/lib
 
 ### Playback and limitations
 
-- Native CC controls YouTube's captions independently of our overlay, which currently has no visibility control. Acquisition may temporarily enable CC, then restore its previous state; user changes take precedence.
+- Native CC controls YouTube's captions independently of our overlay. Acquisition may temporarily enable CC, then restore its previous state; user changes take precedence.
+- Eligible videos get a subtitle-translator toggle after autoplay (or beside caption/settings controls). It hides/shows the overlay without discarding acquired captions. Its initially-on state lives in the content script, surviving YouTube navigation within a tab but resetting on reload. Hidden captions still finish acquisition, so enabling them is immediate once loaded.
 - Ads pause acquisition timeouts and hide the overlay. Playback resumes against the content video's media element; navigation cancels pending work.
 - English retrieval failures leave source captions and word lookup usable.
 - Known issues include empty HTTP 200 caption responses even with tokens present, and intermittent startup failures with CC already enabled. The transcript service is undocumented; its observed timing is rounded to whole seconds.
 
 See [browser integration tests](#browser-integration-tests) for verification.
+
+### Learning-language settings
+
+`options/index.html` is the extension options page in both builds. First installation opens it automatically; updates do not. The ordered `learningLanguages` list is stored in `chrome.storage.local`, initially empty. Users add, remove, and reorder non-English languages; storage changes re-evaluate open YouTube tabs immediately. English remains the translation target. Settings are also available through the browser's extension management page.
+
+`settings.ts` validates preferences and `content/lib/captionSelection.ts` applies source/fallback selection. Browser test installations explicitly configure learning languages through the options page's extension context; live tests use the requested videos' languages.
 
 
 ## Building and Testing the Extension
@@ -80,6 +87,8 @@ npm run test-browser:firefox
 ```
 
 Tests run the built extension with disposable profiles and local YouTube/provider responses, covering caption acquisition, translation messaging, UI, and navigation. Default runs do not use live services.
+
+Settings checks exercise first-install onboarding, adding/removing/reordering languages, updates across open tabs, unknown-source fallback, and tab-local caption visibility. The harness configures German and Polish for other fixture checks. Firefox launches with `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` so BiDi can automate the extension's privileged options page inside its disposable profile.
 
 
 #### Live YouTube mode

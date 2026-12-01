@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>YouTube Subtitle Translator — Settings</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="index.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>YouTube Subtitle Translator</h1>
+      <h2>Languages you’re learning</h2>
+      <p>Add as many languages as you like. Changes are saved automatically.</p>
+      <p>When the video’s language is recognised, captions appear only if you’re
+        learning that language and matching captions are available. If the
+        language cannot be recognised, the first language below with available
+        captions is used. Translations are always into English.</p>
+      <fieldset id="settings" disabled>
+        <legend>Learning languages, in priority order</legend>
+        <p id="empty">No languages added. Add a language to enable captions.</p>
+        <ol id="languages"></ol>
+        <form id="add-language">
+          <label for="language">Language</label>
+          <select id="language" required></select>
+          <button type="submit" id="add">Add language</button>
+        </form>
+      </fieldset>
+      <p id="status" role="status" aria-live="polite">Loading settings…</p>
+      <p>Use the subtitle translator button in the YouTube player to hide or
+        show these captions. Your choice lasts while you navigate videos in
+        that tab. YouTube’s CC button controls its own captions separately.</p>
+    </main>
+  </body>
+</html>

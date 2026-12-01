@@ -86,6 +86,18 @@ describe('caption migration', () => {
         .toBe('Zweite Zeile');
       expect(player.querySelector('.translated-subtitle')?.textContent)
         .toBe('Second line');
+      updateTranslation.setVisible(false);
+      const container = player.querySelector<HTMLElement>(
+        '.subtitle-container',
+      )!;
+      expect(container.hidden).toBe(true);
+      video.currentTime = 1;
+      video.dispatchEvent(new Event('seeking'));
+      expect(container.hidden).toBe(true);
+      updateTranslation.setVisible(true);
+      expect(container.hidden).toBe(false);
+      expect(player.querySelector('.original-subtitle')?.textContent)
+        .toBe('Erste Zeile');
     } finally {
       controller.abort();
       player.remove();
