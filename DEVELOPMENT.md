@@ -62,10 +62,10 @@ Watch mode launches the browser through [web-ext](https://github.com/mozilla/web
 ### Checks
 
 - `npm run type-check` checks source files, tests, and the JavaScript build scripts using the project's TypeScript version. The pre-commit type-check hook uses this command too.
-- `npm test` runs the mocked Jest suites. `npm run test-live` separately checks the real translation services; availability and rate limits can affect those opt-in tests.
+- `npm test` runs the mocked Jest suites. These do not depend on live services such as translators or YouTube --- these can be run in the browser suites below.
 - `npm run test-coverage` runs Jest with coverage reporting.
 - `npm run lint` runs ESLint and Stylelint and fails if either check fails.
-- `npm run test-browser` runs Chromium and Firefox desktop integration tests using temporary builds/profiles and locally supplied server responses. Append `live` for actual YouTube compatibility checks. See the browser integration section below for setup and coverage.
+- `npm run test-browser` runs Chromium and Firefox desktop integration tests using temporary builds/profiles and locally supplied server responses. Append `live` for real translation-service and YouTube compatibility checks. See the browser integration section below for setup and coverage.
 
 The browser suites also run in separate Chromium and Firefox CI jobs. Successful fixture tests do not establish live YouTube/provider availability or Android behavior.
 
@@ -91,20 +91,24 @@ Tests run the built extension with disposable profiles and local YouTube/provide
 Settings checks exercise first-install onboarding, adding/removing/reordering languages, updates across open tabs, unknown-source fallback, and tab-local caption visibility. The harness configures German and Polish for other fixture checks. Firefox launches with `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` so BiDi can automate the extension's privileged options page inside its disposable profile.
 
 
-#### Live YouTube mode
+#### Live mode
 
 ``` sh
 npm run test-browser live
 ```
 
-Append `live` to either browser-specific command to select one browser. Live checks validate real YouTube metadata, caption/transcript formats, controls, rendering, and navigation using the same validators as the fixtures. Translation-provider checks remain separate: `npm run test-live`.
+Append `live` to either browser-specific command to select one browser. Each browser runs both translation-provider and YouTube checks. YouTube checks validate real metadata, caption/transcript formats, controls, rendering, and navigation using the same validators as the fixtures.
+
+Translator checks send provider-specific runtime messages from the installed extension's options page to its real background script. They cover Google, Bing, and DeepL, including concurrent DeepL language variants and HTML context tags, without UI fallback. Requests use the browser's native networking and real extension storage. This avoids Node fetch's different HTTP header fingerprint, which DeepL can reject with HTTP 429 even when the equivalent browser request succeeds.
+
+Translator and YouTube suites have independent disposable builds/profiles and setup hooks, so YouTube availability or sign-in failures do not prevent translator checks from running. Translator checks need no YouTube login. Provider errors and timeouts fail the run; no test-level retries or header overrides are applied.
 
 - `YT_LIVE_VIDEOS=VIDEO_ID:LANGUAGE,...` overrides the default `Z9PRhksKFqU:pl`. Choose public non-English videos with source and English caption tracks.
-- `YT_LIVE_REPORT_DIR` sets the sanitized JSON report directory; the default is `eld-live-reports` under the system temporary directory.
+- `YT_LIVE_REPORT_DIR` sets the sanitized JSON report directory; the default is `eld-live-reports` under the system temporary directory. Each browser writes `<browser>.json` for YouTube and `<browser>-translators.json` for translators, including per-check outcomes. Translator reports retain HTTP status codes but omit raw provider responses and arbitrary error messages. Both suites determine the command's exit status.
 
 Blocked or unavailable checks are reported as **unverified** and fail the run. YouTube's documented empty caption HTTP 200 responses skip only native-payload validation; transcript fallback, rendering, and navigation must still pass (`pass-with-known-limitations`).
 
-Weekly/manual CI runs fixture and live checks with the latest Chromium snapshot and stable Firefox. Pull-request CI runs fixtures only. Review live failures and update fixtures manually when YouTube changes.
+Weekly/manual CI runs fixture and live checks with the latest Chromium snapshot and stable Firefox, uploading both JSON reports in `browser-live-<browser>` artifacts even when tests fail. Pull-request CI runs fixtures only. Review live failures and update fixtures manually when YouTube changes.
 
 The weekly/manual workflow uses a VPS HTTP proxy only for the live checks. Set these under **Settings → Secrets and variables → Actions**:
 

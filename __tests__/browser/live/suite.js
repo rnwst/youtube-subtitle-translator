@@ -1,10 +1,11 @@
-import {after, before, test} from 'node:test';
+import {after, before, describe, test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {buildFixtures, launch, install} from '../harness.js';
 import {signInYouTube, transferYouTubeSession} from './sign-in.js';
+import {translatorSuite} from './translators.js';
 import {productionParsers, validateMetadata, validateNativeCaptions,
   validateTranscript, readPlayerState, validatePlayer, nativeSourceSamples,
   readSubtitleRendering} from '../contracts.js';
@@ -15,6 +16,11 @@ import {Unverified, KnownLimitation, liveVideos, until, untilContent,
   from './support.js';
 
 export function liveSuite(browserName) {
+  translatorSuite(browserName);
+  describe(`${browserName}: live YouTube`, () => youTubeSuite(browserName));
+}
+
+function youTubeSuite(browserName) {
   const authenticate = process.env.YT_LIVE_AUTH === '1';
   const credentials = authenticate ? {email: process.env.YT_ACCOUNT_EMAIL,
     password: process.env.YT_ACCOUNT_PWD} : undefined;

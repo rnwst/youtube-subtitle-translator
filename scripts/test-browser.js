@@ -37,7 +37,7 @@ function main() {
   const argv = process.argv.slice(2);
   if (argv.includes('--help')) {
     console.log('Usage: npm run test-browser[:chromium|:firefox] [live]');
-    console.log('Default: local fixtures. live: real YouTube compatibility.');
+    console.log('Default: local fixtures. live: real translators and YouTube.');
     console.log('Node --test-name-pattern, --test-skip-pattern, ' +
       '--test-reporter and --test-timeout options are also forwarded.');
     return;

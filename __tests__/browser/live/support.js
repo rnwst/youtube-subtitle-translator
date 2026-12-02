@@ -351,6 +351,16 @@ export async function availability(page) {
   }
 }
 
+/** Provider errors can include response bodies; retain only a status code. */
+export function translatorFailure(error) {
+  const status = String(error?.message).match(/status code (\d{3})\b/)?.[1];
+  if (status) return {outcome: 'unverified', reason: `provider-http-${status}`};
+  if (error?.name === 'AssertionError') {
+    return {outcome: 'incompatible', reason: 'translation-assertion-failed'};
+  }
+  return {outcome: 'unverified', reason: 'automation-failed'};
+}
+
 /** Omit URLs, bodies, headers, titles, and arbitrary automation errors. */
 export function failure(error) {
   if (error instanceof Unverified) {
