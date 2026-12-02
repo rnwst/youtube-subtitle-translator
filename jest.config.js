@@ -3,7 +3,6 @@ export default {
   testPathIgnorePatterns: [
     '/node_modules/',
     '/__tests__/browser/',
-    '/__tests__/background/translators/live/',
   ],
   moduleNameMapper: {
     // When an import ends with ".js", let Jest also try the same path without

@@ -10,7 +10,7 @@ import {productionParsers, validateMetadata, validateNativeCaptions,
   validateTranscript, validatePlayer, nativeSourceSamples,
   readSubtitleRendering} from './contracts.js';
 import {liveVideos, responseJSON, failure, Unverified, KnownLimitation,
-  navigationFailure, nativeCaptionResponses, overallOutcome}
+  navigationFailure, nativeCaptionResponses, overallOutcome, translatorFailure}
   from './live/support.js';
 
 test('browser runner opts into live checks only with live', () => {
@@ -29,6 +29,20 @@ test('browser runner opts into live checks only with live', () => {
   assert.throws(() => browserTestArgs(['lve']), /Unknown/);
   assert.throws(() => browserTestArgs(['--live']), /Unknown/);
   assert.throws(() => browserTestArgs(['edge']), /Unknown/);
+});
+
+test('translator reports omit provider bodies and arbitrary error data', () => {
+  const secret = 'private-token-and-response-data';
+  assert.deepEqual(translatorFailure(new Error(
+    `Received status code 401 from Bing Translate.\n${secret}`)),
+  {outcome: 'unverified', reason: 'provider-http-401'});
+  assert.deepEqual(translatorFailure(new Error(
+    `Received status code 429 from DeepL. ${secret}`)),
+  {outcome: 'unverified', reason: 'provider-http-429'});
+  assert.deepEqual(translatorFailure({name: 'AssertionError', message: secret}),
+    {outcome: 'incompatible', reason: 'translation-assertion-failed'});
+  assert.deepEqual(translatorFailure(new Error(`https://example.com/${secret}`)),
+    {outcome: 'unverified', reason: 'automation-failed'});
 });
 
 test('live video configuration rejects invalid selections', () => {
