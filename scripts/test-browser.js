@@ -2,6 +2,7 @@
 
 import {spawn} from 'node:child_process';
 import path from 'node:path';
+import os from 'node:os';
 import {fileURLToPath} from 'node:url';
 
 /**
@@ -28,7 +29,10 @@ export function browserTestArgs(argv) {
   }
   const browsers = browser ? [browser] : ['chromium', 'firefox'];
   const directory = '__tests__/browser/' + (live ? 'live/' : '');
-  return ['--test', '--test-concurrency=1', ...options,
+  const reporter = options.some(arg => /^--test-reporter(?:=|$)/.test(arg)) ?
+    [] : ['--test-reporter=' + fileURLToPath(
+      new URL('./browser-test-reporter.js', import.meta.url))];
+  return ['--test', '--test-concurrency=1', ...reporter, ...options,
     ...(!live ? ['__tests__/browser/contracts.test.mjs'] : []),
     ...browsers.map(name => `${directory}${name}.test.mjs`)];
 }
@@ -60,6 +64,13 @@ function main() {
     signals.forEach((value, index) =>
       process.removeListener(value, handlers[index]));
     process.exitCode = code ?? (signal === 'SIGINT' ? 130 : 1);
+    if (argv.includes('live')) {
+      const directory = process.env.YT_LIVE_REPORT_DIR ??
+        path.join(os.tmpdir(), 'eld-live-reports');
+      // Keep custom reporters' stdout usable as TAP, XML, etc.
+      process.stderr.write(
+        `\nDetailed JSON reports: ${path.resolve(directory)}\n`);
+    }
   });
 }
 

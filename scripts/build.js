@@ -217,14 +217,15 @@ function hashFile(file) {
  * previous complete extension instead of loading an incomplete replacement.
  * @param {string} file - File to be synced
  * @param {string} distDir - Directory of output file
+ * @param {(message: string) => void} log - Build progress logger
  */
-function sync(file, distDir) {
+function sync(file, distDir, log) {
   const targetDir = path.join(distDir, path.dirname(file));
   const targetFile = path.join(distDir, file);
   if (fs.existsSync(file)) {
     if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, {recursive: true});
     if (!fs.existsSync(targetFile) || hashFile(targetFile) !== hashFile(file)) {
-      console.log(`Copying file ${file}`);
+      log(`Copying file ${file}`);
       fs.copyFileSync(file, targetFile);
     }
   } else {
@@ -240,8 +241,9 @@ function sync(file, distDir) {
  * @param {string} icon - Output icon file
  * @param {string} size - Icon size in pixels
  * @param {string} distDir - Directory of output file
+ * @param {(message: string) => void} log - Build progress logger
  */
-async function buildIcon(svgIcon, icon, size, distDir) {
+async function buildIcon(svgIcon, icon, size, distDir, log) {
   const fileEnding = path.extname(icon);
 
   const svgStr = fs.readFileSync(svgIcon, 'utf-8');
@@ -251,13 +253,12 @@ async function buildIcon(svgIcon, icon, size, distDir) {
   if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, {recursive: true});
 
   if (fileEnding === '.svg') {
-    console.log(`Optimizing ${icon} and writing to dist`);
+    log(`Optimizing ${icon} and writing to ${distDir}`);
     fs.writeFileSync(path.join(distDir, icon), optimizedSVGStr);
   } else {
     // Chromium doesn't support SVGs unfortunately. See
     // https://bugs.chromium.org/p/chromium/issues/detail?id=29683.
-    console.log(
-      `Converting ${svgIcon} to PNG and writing to dist`);
+    log(`Converting ${svgIcon} to PNG and writing to ${distDir}`);
     const puppeteerLaunchOptions = {
       executablePath: await executablePath(),
       // Needed for puppeteer to work in GitHub workflows.
@@ -376,9 +377,10 @@ function zipDirectory(sourceDir, outPath) {
  * @param {boolean} zip - Whether to also zip the built extension
  * @param {string} distDir - Output directory
  * @param {boolean} development - Enable development-only tab refresh
+ * @param {(message: string) => void} log - Progress logger; errors always print
  */
 export async function build(browser, zip = false,
-  distDir = browserDist(browser), development = false) {
+  distDir = browserDist(browser), development = false, log = console.log) {
   if (browser === 'edge') browser = 'chromium';
 
   const manifest = readManifest();
@@ -393,7 +395,7 @@ export async function build(browser, zip = false,
   writeManifest(browserSpecificManifest, distDir);
 
   const filesToBeSynced = getFilesToBeSynced(manifest);
-  filesToBeSynced.forEach((file) => sync(file, distDir));
+  filesToBeSynced.forEach((file) => sync(file, distDir, log));
 
   // Build icons.
   const icons = browserSpecificManifest?.icons;
@@ -401,7 +403,7 @@ export async function build(browser, zip = false,
     for (const [size, icon] of Object.entries(icons)) {
       const sourceIcon = manifest.icons?.[Number(size)];
       if (!sourceIcon) throw new Error(`Missing source icon for size ${size}`);
-      await buildIcon(sourceIcon, icon, size, distDir);
+      await buildIcon(sourceIcon, icon, size, distDir, log);
     }
   }
 
@@ -409,7 +411,7 @@ export async function build(browser, zip = false,
   const contentScripts = manifest.content_scripts ?? [];
   for (const contentScript of contentScripts) {
     for (const script of contentScript.js ?? []) {
-      console.log(`Building content script ${script} using esbuild`);
+      log(`Building content script ${script} using esbuild`);
       await esbuild.build(esbuildOptions(script, distDir));
     }
   }
@@ -422,7 +424,7 @@ export async function build(browser, zip = false,
   // Build background script.
   const serviceWorker = manifest.background?.service_worker;
   if (serviceWorker) {
-    console.log(`Building background script ${serviceWorker} using esbuild`);
+    log(`Building background script ${serviceWorker} using esbuild`);
     const options = esbuildOptions(serviceWorker, distDir);
     if (refreshTabs) {
       options.footer = {js: `(${refreshDevelopmentTabs.toString()})();`};
@@ -434,7 +436,7 @@ export async function build(browser, zip = false,
     // For publishing on AMO or the Chrome Web Store, the extension must be
     // zipped.
     const zipFile = path.join(dist, manifest.version + '-' + browser + '.zip');
-    console.log(`Zipping built extension to ${zipFile}`);
+    log(`Zipping built extension to ${zipFile}`);
     await zipDirectory(distDir, zipFile);
   }
 }
