@@ -11,15 +11,25 @@ export function browserName(browser) {
   return browsers.get(browser);
 }
 
+export function browserLabel(name) {
+  return name === 'chromium' ? 'Chromium' : 'Firefox';
+}
+
 export async function buildFixtures(browser = 'chromium',
   label = 'translation', {live = false} = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'eld-browser-'));
   try {
     const production = path.join(directory, 'production');
     const development = path.join(directory, 'development');
-    await build(browser, false, production);
+    const variants = browser === 'chromium' && !live ?
+      'production and development extensions' : 'production extension';
+    console.log(`${browserLabel(browser)}: building ${variants} ` +
+      '(temporary output).');
+    // Suppress progress chatter, but preserve build warnings and errors.
+    const log = () => {};
+    await build(browser, false, production, false, log);
     if (browser === 'chromium' && !live) {
-      await build(browser, false, development, true);
+      await build(browser, false, development, true, log);
     } else if (browser === 'firefox' && !live) {
       // BiDi does not expose Firefox's MV2 background page as a target.
       // Stub only fetch, before the real background listeners start. Installing

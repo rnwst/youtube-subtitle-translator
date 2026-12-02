@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {buildFixtures, launch, install} from '../harness.js';
+import {buildFixtures, launch, install, browserLabel} from '../harness.js';
 import {signInYouTube, transferYouTubeSession} from './sign-in.js';
 import {translatorSuite} from './translators.js';
 import {productionParsers, validateMetadata, validateNativeCaptions,
@@ -16,11 +16,33 @@ import {Unverified, KnownLimitation, liveVideos, until, untilContent,
   from './support.js';
 
 export function liveSuite(browserName) {
-  translatorSuite(browserName);
-  describe(`${browserName}: live YouTube`, () => youTubeSuite(browserName));
+  describe(`${browserLabel(browserName)} live checks`, () => {
+    let build;
+    let versionShown = false;
+    const environment = {
+      // Share only the immutable build. Each suite still launches its own
+      // browser/profile, so sign-in or provider failures remain independent.
+      build: () => build ??=
+        buildFixtures(browserName, undefined, {live: true}),
+      showVersion(version) {
+        if (versionShown) return;
+        console.log(`${browserLabel(browserName)} live checks — ${version}`);
+        versionShown = true;
+      },
+    };
+    after(async () => {
+      // A rejected build has already cleaned up its temporary directory.
+      const artifacts = await build?.catch(() => undefined);
+      if (artifacts) {
+        await fs.rm(artifacts.directory, {recursive: true, force: true});
+      }
+    });
+    translatorSuite(browserName, environment);
+    describe('YouTube', () => youTubeSuite(browserName, environment));
+  });
 }
 
-function youTubeSuite(browserName) {
+function youTubeSuite(browserName, environment) {
   const authenticate = process.env.YT_LIVE_AUTH === '1';
   const credentials = authenticate ? {email: process.env.YT_ACCOUNT_EMAIL,
     password: process.env.YT_ACCOUNT_PWD} : undefined;
@@ -35,7 +57,7 @@ function youTubeSuite(browserName) {
   let browser;
   let parsers;
 
-  before(async t => {
+  before(async () => {
     if (authenticate) report.authentication = {outcome: 'unverified'};
     if (authenticate && (!credentials.email || !credentials.password)) {
       const reason = 'sign-in-credentials-missing';
@@ -43,10 +65,10 @@ function youTubeSuite(browserName) {
       throw new Unverified(`${reason}: set YT_ACCOUNT_EMAIL and ` +
         'YT_ACCOUNT_PWD');
     }
-    artifacts = await buildFixtures(browserName, undefined, {live: true});
+    artifacts = await environment.build();
     browser = await launch(artifacts.directory, browserName, {authenticate});
     report.version = await browser.version();
-    t.diagnostic(`LIVE YouTube checks: ${report.version}`);
+    environment.showVersion(report.version);
     if (authenticate) {
       let loginBrowser;
       try {
@@ -81,21 +103,18 @@ function youTubeSuite(browserName) {
     try {
       await browser?.close();
     } finally {
-      if (artifacts) {
-        await fs.rm(artifacts.directory, {recursive: true, force: true});
-      }
       const directory = process.env.YT_LIVE_REPORT_DIR ??
         path.join(os.tmpdir(), 'eld-live-reports');
       report.outcome = overallOutcome(report, videos.length * 8);
       await fs.mkdir(directory, {recursive: true});
       const file = path.join(directory, `${browserName}.json`);
       await fs.writeFile(file, JSON.stringify(report, null, 2) + '\n');
-      console.log(`Sanitized live report: ${file}`);
     }
   });
 
+  const languages = new Intl.DisplayNames(['en'], {type: 'language'});
   for (const video of videos) {
-    test(`${browserName}: live YouTube ${video.videoId} (${video.language})`,
+    test(`Video ${video.videoId} (${languages.of(video.language)})`,
       {timeout: 300000}, async t => {
         const result = {...video, checks: [], responses: []};
         report.videos.push(result);
@@ -106,7 +125,6 @@ function youTubeSuite(browserName) {
         const capture = await observePage(page);
         t.after(async () => {
           result.responses = capture.summary();
-          t.diagnostic(JSON.stringify(result));
           await capture.close();
         });
         const check = async (name, run, timeout = 90000) => {
@@ -120,8 +138,8 @@ function youTubeSuite(browserName) {
               if (error instanceof KnownLimitation) {
                 result.checks.push({name, outcome: 'known-limitation',
                   reason: error.message});
-                subtest.skip(`Known YouTube limitation: ${error.message}; ` +
-                  'native payload unverified; fallback checks still required');
+                subtest.skip('YouTube returned empty captions; ' +
+                  'transcript fallback is checked below');
                 return;
               }
               const outcome = failure(error);
@@ -134,7 +152,7 @@ function youTubeSuite(browserName) {
           return passed;
         };
 
-        const opened = await check('live page availability', async () => {
+        const opened = await check('Video page loads', async () => {
           let response;
           try {
             response = await page.goto(
@@ -151,7 +169,7 @@ function youTubeSuite(browserName) {
         if (!opened) return;
 
         let tracks;
-        await check('metadata and MAIN/ISOLATED bridge contract', async () => {
+        await check('Video metadata reaches the extension', async () => {
           const metadata = await until(async () => {
             const value = await page.evaluate(pageMetadata, video.videoId);
             return value?.captions && value;
@@ -170,7 +188,7 @@ function youTubeSuite(browserName) {
           return {tracks: tracks.length};
         });
 
-        const controls = await check('player and trusted native CC control',
+        const controls = await check('Caption control responds to user input',
           async () => {
             const state = await until(async () => {
               const state = await page.evaluate(readPlayerState);
@@ -198,7 +216,7 @@ function youTubeSuite(browserName) {
 
         let sourceTrack;
         let transcriptCues;
-        await check('native timedtext response contract', async () => {
+        await check('Native captions contain usable data', async () => {
           if (!controls) throw new Unverified('player-prerequisite');
           const native = () => capture.responses.filter(entry =>
             entry.kind === 'native' && entry.videoId === video.videoId &&
@@ -220,7 +238,7 @@ function youTubeSuite(browserName) {
         });
 
         for (const language of [video.language, 'en']) {
-          const name = `transcript response contract (${language})`;
+          const name = `${languages.of(language)} transcript is usable`;
           await check(name, async () => {
             if (!tracks) throw new Unverified('metadata-prerequisite');
             const track = tracks.filter(track =>
@@ -265,7 +283,7 @@ function youTubeSuite(browserName) {
           });
         }
 
-        const rendered = await check('live source subtitle rendering',
+        const rendered = await check('Subtitles display at the right time',
           async () => {
             const media = await until(() => page.$eval('#movie_player video',
               video => video.readyState > 0), 10000);
@@ -291,7 +309,7 @@ function youTubeSuite(browserName) {
                 state.time >= state.duration * 0.09;
             }, 20000);
             if (!matched) {
-              t.diagnostic(`Subtitle rendering: ${JSON.stringify(state)}`);
+              result.rendering = state;
               if (state.mediaError || state.readyState === 0) {
                 throw new Unverified('media-unavailable');
               }
@@ -308,7 +326,7 @@ function youTubeSuite(browserName) {
             return {source: state.matchedSource};
           });
 
-        await check('real YouTube SPA navigation and remount', async () => {
+        await check('Navigating away and back restores subtitles', async () => {
           if (!rendered) throw new Unverified('rendering-prerequisite');
           await page.$eval('.subtitle-container', node => {
             node.dataset.liveOldUi = '1';

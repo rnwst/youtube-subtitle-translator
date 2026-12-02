@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {buildFixtures, launch, install} from '../harness.js';
+import {launch, install} from '../harness.js';
 import {translatorFailure} from './support.js';
 
-export function translatorSuite(browserName) {
-  describe(`${browserName}: live translators`, () => {
+export function translatorSuite(browserName, environment) {
+  describe('Translation providers', () => {
     const report = {mode: 'live', suite: 'translators', browser: browserName,
       started: new Date().toISOString(), version: null,
       setup: 'unverified', checks: []};
@@ -15,11 +15,11 @@ export function translatorSuite(browserName) {
     let browser;
     let extension;
 
-    before(async t => {
-      artifacts = await buildFixtures(browserName, undefined, {live: true});
+    before(async () => {
+      artifacts = await environment.build();
       browser = await launch(artifacts.directory, browserName);
       report.version = await browser.version();
-      t.diagnostic(`LIVE translator checks: ${report.version}`);
+      environment.showVersion(report.version);
       extension = await install(browser, artifacts.production, []);
       report.setup = 'pass';
     }, {timeout: 120000});
@@ -28,9 +28,6 @@ export function translatorSuite(browserName) {
       try {
         await browser?.close();
       } finally {
-        if (artifacts) {
-          await fs.rm(artifacts.directory, {recursive: true, force: true});
-        }
         report.outcome = report.setup === 'pass' &&
           report.checks.every(check => check.outcome === 'pass') ?
           'pass' : 'fail';
@@ -39,7 +36,6 @@ export function translatorSuite(browserName) {
         await fs.mkdir(directory, {recursive: true});
         const file = path.join(directory, `${browserName}-translators.json`);
         await fs.writeFile(file, JSON.stringify(report, null, 2) + '\n');
-        console.log(`Sanitized live translator report: ${file}`);
       }
     });
 
@@ -78,16 +74,17 @@ export function translatorSuite(browserName) {
       return response.translation;
     }
 
-    for (const [provider, from] of [
-      ['google', 'en-GB'], ['bing', 'en'], ['deepL', 'EN'],
+    for (const [provider, label, from] of [
+      ['google', 'Google', 'en-GB'], ['bing', 'Bing', 'en'],
+      ['deepL', 'DeepL', 'EN'],
     ]) {
-      check(`${provider} translates`, async () => {
+      check(`${label}: English → German`, async () => {
         assert.equal(await translate(provider, 'Hello', from,
           provider === 'deepL' ? 'DE' : 'de'), 'Hallo');
       });
     }
 
-    check('deepL translates concurrent requests into different languages',
+    check('DeepL: concurrent Chinese, French and Polish translations',
       async () => {
         const translations = await Promise.all([
           translate('deepL', 'iguanas ingest insects', 'EN', 'ZH'),
@@ -101,7 +98,7 @@ export function translatorSuite(browserName) {
         assert.match(translations[2], /legwan|iguan/i);
       });
 
-    check('deepL preserves the translated word’s context tags',
+    check('DeepL: preserves HTML context tags',
       async () => {
         const translation = await translate('deepL',
           'Ich sitze auf der <b>Bank</b> am Fluss.', 'DE', 'EN-GB');
